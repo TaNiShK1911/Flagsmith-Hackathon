@@ -31,7 +31,7 @@ def test_call_llm_fallback_sets_simulated_and_reason(monkeypatch):
         completions = BrokenCompletions()
 
     class BrokenOpenAI:
-        def __init__(self, api_key=None):
+        def __init__(self, api_key=None, base_url=None):
             self.chat = BrokenChat()
 
     fake_openai = types.SimpleNamespace(AsyncOpenAI=BrokenOpenAI)

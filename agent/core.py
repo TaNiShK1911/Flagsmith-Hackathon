@@ -49,11 +49,14 @@ def read_current_flags(segment_id: str | None = None, env: str | None = None) ->
     cli_errors: list[str] = []
     cli_values: dict[str, str] = {}
 
-    # 1. Try Flagsmith CLI (`flagsmith flag get <flag> --json --jq ...`)
+    # 1. Try Flagsmith CLI (`flagsmith flag get <flag> --json --jq .value`)
+    project = os.getenv("FLAGSMITH_PROJECT", "").strip()
     for flag in REQUIRED_FLAGS:
-        cmd = ["flagsmith", "flag", "get", flag, "--json", "--jq", ".feature_state_value", "--no-input"]
+        cmd = ["flagsmith", "flag", "get", flag, "--json", "--jq", ".value", "--no-input"]
         if target_env:
             cmd.extend(["--environment", target_env])
+        if project:
+            cmd.extend(["--project", project])
         if segment_id and segment_id != "<segment_id>":
             cmd.extend(["--segment", str(segment_id)])
         try:

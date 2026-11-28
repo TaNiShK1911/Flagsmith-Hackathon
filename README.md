@@ -114,3 +114,4 @@ pytest -q
 - Savings are projections from `config/prices.json` (marked `verified: false` until checked against provider pricing pages) and observed traffic, with stated assumptions.
 - The agent reacts after burn begins; it does not predict spikes.
 - Flagsmith propagation and SDK caching can delay changes; the app uses remote evaluation for the demo.
+- Flagsmith writes verified via `scripts/verify_cli.sh` on `2026-11-28` (see [docs/VERIFIED.md](docs/VERIFIED.md)).

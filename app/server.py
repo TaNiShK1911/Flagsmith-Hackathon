@@ -60,7 +60,9 @@ async def call_llm(
     if MODEL_PROVIDER == "real":
         try:
             from openai import AsyncOpenAI
-            client = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+            api_key = os.getenv("OPENAI_API_KEY") or os.getenv("GROQ_API_KEY")
+            base_url = os.getenv("OPENAI_BASE_URL") or None
+            client = AsyncOpenAI(api_key=api_key, base_url=base_url)
             resp = await client.chat.completions.create(
                 model=model,
                 messages=[{"role": "user", "content": prompt}],

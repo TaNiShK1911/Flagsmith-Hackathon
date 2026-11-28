@@ -82,16 +82,21 @@ run_step() {
   fi
 }
 
+# Clean up any leftover scratch flags from a prior interrupted run
+flagsmith feature delete "$PROBE_STR" "${ENV_ARG[@]}" --yes >/dev/null 2>&1 || true
+flagsmith feature delete "$PROBE_INT" "${ENV_ARG[@]}" --yes >/dev/null 2>&1 || true
+
 run_step "Version check" flagsmith --version
 run_step "Flag list (--json)" flagsmith flag list --json "${ENV_ARG[@]}"
 run_step "Create string scratch flag ($PROBE_STR)" flagsmith feature create "$PROBE_STR" --value "frontier" --enabled "${ENV_ARG[@]}"
 run_step "Create integer scratch flag ($PROBE_INT)" flagsmith feature create "$PROBE_INT" --value "10" --enabled "${ENV_ARG[@]}"
-run_step "Update string flag segment override" flagsmith flag update "$PROBE_STR" --value "mini" --segment "$SEG_ID" "${ENV_ARG[@]}"
-run_step "Update integer flag segment override (--type integer)" flagsmith flag update "$PROBE_INT" --value "3" --type integer --segment "$SEG_ID" "${ENV_ARG[@]}"
+run_step "Update string flag segment override" flagsmith flag update "$PROBE_STR" --value "mini" --segment "$SEG_ID" --yes "${ENV_ARG[@]}"
+run_step "Update integer flag segment override (--type integer)" flagsmith flag update "$PROBE_INT" --value "3" --type integer --segment "$SEG_ID" --yes "${ENV_ARG[@]}"
 run_step "Read string segment override back" flagsmith flag get "$PROBE_STR" --segment "$SEG_ID" --json "${ENV_ARG[@]}"
 run_step "Read integer segment override back" flagsmith flag get "$PROBE_INT" --segment "$SEG_ID" --json "${ENV_ARG[@]}"
 run_step "Delete string segment override" flagsmith flag delete "$PROBE_STR" --segment "$SEG_ID" --yes "${ENV_ARG[@]}"
 run_step "Delete integer segment override" flagsmith flag delete "$PROBE_INT" --segment "$SEG_ID" --yes "${ENV_ARG[@]}"
+run_step "Cleanup scratch flags" bash -c "flagsmith feature delete '$PROBE_STR' ${ENV_ARG[*]} --yes && flagsmith feature delete '$PROBE_INT' ${ENV_ARG[*]} --yes"
 
 cp "$TMP_REPORT" "$VERIFIED_FILE"
 echo "All Flagsmith CLI checks passed! Results written to docs/VERIFIED.md"

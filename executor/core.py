@@ -77,6 +77,7 @@ def _build_cli_command(
             "--environment",
             env,
             "--no-input",
+            "--yes",
         ]
         if value_type:
             cmd.extend(["--type", value_type])
