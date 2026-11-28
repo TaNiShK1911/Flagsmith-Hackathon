@@ -11,26 +11,31 @@ function formatUSD(val) {
 export default function App() {
   const [spend, setSpend] = useState(null)
   const [proposal, setProposal] = useState(null)
+  const [pricesMeta, setPricesMeta] = useState(null)
   const [toast, setToast] = useState(null)
+  const [actionErrors, setActionErrors] = useState([])
   const [simulating, setSimulating] = useState(false)
   const [simCount, setSimCount] = useState(50)
   const [auditLog, setAuditLog] = useState([])
   const [spendHistory, setSpendHistory] = useState([])
   const intervalRef = useRef(null)
 
-  // Poll spend and proposals
+  // Poll spend, proposals, audit log, and prices metadata
   const fetchData = useCallback(async () => {
     try {
-      const [spendRes, proposalRes, auditRes] = await Promise.all([
+      const [spendRes, proposalRes, auditRes, pricesRes] = await Promise.all([
         fetch(`${API_BASE}/api/spend`),
         fetch(`${API_BASE}/api/proposal/latest`),
         fetch(`${API_BASE}/api/audit`),
+        fetch(`${API_BASE}/api/prices`),
       ])
       const spendData = await spendRes.json()
       const proposalData = await proposalRes.json()
       const auditData = await auditRes.json()
+      const pricesData = await pricesRes.json()
       setSpend(spendData)
       setProposal(proposalData?.status !== 'none' ? proposalData : null)
+      setPricesMeta(pricesData?._meta || null)
       if (Array.isArray(auditData?.entries)) {
         setAuditLog(auditData.entries.map(e => ({
           ts: e.ts,
@@ -97,22 +102,29 @@ export default function App() {
       confirmEnv = typed
     }
     setToast({ text: `Applying ${tierName}...`, type: 'info' })
+    setActionErrors([])
     try {
       const qs = confirmEnv ? `?confirm_env=${encodeURIComponent(confirmEnv)}` : ''
       const res = await fetch(`${API_BASE}/api/approve/${proposalId}/${tierName}${qs}`, {
         method: 'POST',
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(data.detail || 'Approval failed')
+      const results = Array.isArray(data.results) ? data.results : []
+      const allOk = res.ok && results.length > 0 && results.every(r => r.success)
+      if (!allOk) {
+        setActionErrors(results.filter(r => !r.success))
+        throw new Error(data.detail || 'One or more flag updates failed')
+      }
       setToast({
-        text: `✅ ${tierName} approved and applied!`,
+        text: `✅ ${tierName} approved and all flags updated!`,
         type: 'success',
       })
       fetchData()
     } catch (err) {
       setToast({ text: `❌ Approval failed: ${err.message}`, type: 'error' })
+      fetchData()
     }
-    setTimeout(() => setToast(null), 5000)
+    setTimeout(() => setToast(null), 6000)
   }
 
   // Reject
@@ -135,19 +147,23 @@ export default function App() {
   // Rollback
   const handleRollback = async (proposalId) => {
     setToast({ text: 'Rolling back...', type: 'info' })
+    setActionErrors([])
     try {
-      await fetch(`${API_BASE}/api/rollback/${proposalId}`, { method: 'POST' })
+      const res = await fetch(`${API_BASE}/api/rollback/${proposalId}`, { method: 'POST' })
+      const data = await res.json()
+      const results = Array.isArray(data.results) ? data.results : []
+      const allOk = res.ok && results.length > 0 && results.every(r => r.success)
+      if (!allOk) {
+        setActionErrors(results.filter(r => !r.success))
+        throw new Error(data.detail || 'One or more rollback commands failed')
+      }
       setToast({ text: '↩️ Rollback complete', type: 'success' })
-      setAuditLog(prev => [{
-        ts: new Date().toISOString(),
-        action: 'rollback',
-        detail: proposalId,
-      }, ...prev])
       fetchData()
     } catch (err) {
       setToast({ text: `❌ Rollback failed: ${err.message}`, type: 'error' })
+      fetchData()
     }
-    setTimeout(() => setToast(null), 5000)
+    setTimeout(() => setToast(null), 6000)
   }
 
   // Trigger agent manually
@@ -156,7 +172,9 @@ export default function App() {
     try {
       const res = await fetch(`${API_BASE}/api/agent/trigger`, { method: 'POST' })
       const data = await res.json()
-      if (data.id) {
+      if (data.error) {
+        setToast({ text: `❌ Agent error: ${data.error}`, type: 'error' })
+      } else if (data.id) {
         setToast({ text: `✅ Agent created proposal: ${data.id}`, type: 'success' })
       } else {
         setToast({ text: 'ℹ️ No action needed (below threshold or proposal exists)', type: 'info' })
@@ -355,14 +373,48 @@ export default function App() {
       </div>
 
       {/* Proposal */}
-      {proposal && proposal.status === 'pending' && (
+      {(proposal && (proposal.status === 'pending' || proposal.status === 'failed')) && (
         <div className="card proposal grid-full" style={{ marginBottom: '16px' }}>
           <div className="proposal-header">
-            <h2>🛡️ Agent Proposal</h2>
+            <h2>
+              🛡️ Agent Proposal
+              {pricesMeta && pricesMeta.verified === false && (
+                <span style={{
+                  marginLeft: '10px',
+                  fontSize: '0.7rem',
+                  padding: '2px 8px',
+                  borderRadius: '10px',
+                  background: 'rgba(234,179,8,0.15)',
+                  color: 'var(--yellow)',
+                  border: '1px solid rgba(234,179,8,0.35)',
+                }}>
+                  ⚠️ Prices unverified
+                </span>
+              )}
+            </h2>
             <span style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>
-              ID: <code>{proposal.id}</code> · {proposal.target_segment}
+              ID: <code>{proposal.id}</code> · {proposal.target_segment} · env: <code>{proposal.env}</code>
+              {proposal.read_source && <> · read: <code>{proposal.read_source}</code></>}
             </span>
           </div>
+
+          {actionErrors.length > 0 && (
+            <div style={{
+              background: 'rgba(239, 68, 68, 0.12)',
+              border: '1px solid var(--red)',
+              borderRadius: '8px',
+              padding: '10px 12px',
+              marginBottom: '12px',
+              fontSize: '0.8rem',
+            }}>
+              <strong>❌ CLI Execution Errors:</strong>
+              {actionErrors.map((err, idx) => (
+                <div key={idx} style={{ marginTop: '4px' }}>
+                  <code>{err.flag || err.action || 'cli'}</code>: {err.error || 'Unknown error'}
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Culprit info */}
           {proposal.culprit && (
@@ -436,25 +488,37 @@ export default function App() {
         </div>
       )}
 
-      {/* Approved proposal — show rollback */}
-      {proposal && proposal.status === 'approved' && (
-        <div className="card grid-full" style={{ marginBottom: '16px', borderColor: 'var(--green)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div>
-              <h2>✅ Active Override</h2>
-              <p style={{ fontSize: '0.85rem' }}>
-                {proposal.approved_tier?.toUpperCase()} applied to <code>{proposal.target_segment}</code>
-                <span style={{ color: 'var(--text-dim)', marginLeft: '8px' }}>
-                  — watch the burn rate drop ↓
-                </span>
-              </p>
+      {/* Approved or partially failed proposal — show measured vs projected + rollback */}
+      {proposal && (proposal.status === 'approved' || proposal.status === 'failed') && (() => {
+        const appliedTier = proposal.tiers?.find(t => t.name === proposal.approved_tier)
+        const projectedSaving = appliedTier?.projected_savings_usd_per_hr ?? 0
+        const beforeBurn = proposal.spend_snapshot?.cost_per_hr_usd ?? 0
+        const measuredBurn = spend?.cost_per_hr_usd ?? 0
+        const measuredSaving = Math.max(0, beforeBurn - measuredBurn)
+        return (
+          <div className="card grid-full" style={{
+            marginBottom: '16px',
+            borderColor: proposal.status === 'approved' ? 'var(--green)' : 'var(--red)',
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
+              <div>
+                <h2>{proposal.status === 'approved' ? '✅ Active Override' : '⚠️ Partial Failure (Rollback Available)'}</h2>
+                <p style={{ fontSize: '0.85rem' }}>
+                  {proposal.approved_tier?.toUpperCase()} on <code>{proposal.target_segment}</code>
+                  <span style={{ color: 'var(--text-dim)', marginLeft: '10px' }}>
+                    Measured (60s): <strong>${measuredBurn.toFixed(2)}/hr</strong>
+                    {' '}· Measured reduction: <strong>${measuredSaving.toFixed(2)}/hr</strong>
+                    {' '}vs Projected saving: <strong>${projectedSaving.toFixed(2)}/hr</strong>
+                  </span>
+                </p>
+              </div>
+              <button className="btn btn-yellow" onClick={() => handleRollback(proposal.id)}>
+                ↩️ Rollback
+              </button>
             </div>
-            <button className="btn btn-yellow" onClick={() => handleRollback(proposal.id)}>
-              ↩️ Rollback
-            </button>
           </div>
-        </div>
-      )}
+        )
+      })()}
 
       {/* Averages + Audit log */}
       <div className="grid">

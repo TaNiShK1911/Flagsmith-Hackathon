@@ -23,6 +23,9 @@ dev = [
 [tool.setuptools.packages.find]
 include = ["app*", "agent*", "executor*"]
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py311"

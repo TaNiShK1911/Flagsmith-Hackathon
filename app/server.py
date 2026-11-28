@@ -14,10 +14,13 @@ from datetime import datetime, timezone
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+import httpx
 from pydantic import BaseModel
 
 from app.shared import (
+    EXECUTOR_URL,
     MODEL_PROVIDER,
     PROPOSALS_DIR,
     FLAGSMITH_SERVER_KEY,
@@ -30,14 +33,30 @@ from app.shared import (
 from app.telemetry import record_event, get_spend_summary, get_recent_events, clear as clear_telemetry
 from app.flagsmith_client import get_flags_for_identity
 from agent.core import run_agent_cycle, get_latest_proposal
-from executor.core import execute_proposal, rollback_proposal, list_proposals
+from executor.core import list_proposals
+
+# ---------------------------------------------------------------------------
+# Mock token scaling constants (linear model in steps & chunks)
+# ---------------------------------------------------------------------------
+MOCK_BASE_IN_TOKENS = 200
+MOCK_TOKENS_PER_STEP = 120
+MOCK_TOKENS_PER_CHUNK = 150
+MOCK_BASE_OUT_TOKENS = 80
+MOCK_OUT_TOKENS_PER_STEP = 45
+MOCK_FRONTIER_OUT_MULTIPLIER = 1.2
 
 # ---------------------------------------------------------------------------
 # LLM call (real or mock)
 # ---------------------------------------------------------------------------
 
-async def call_llm(model: str, prompt: str) -> dict:
-    """Call the LLM or return a mock response."""
+async def call_llm(
+    model: str,
+    prompt: str,
+    model_tier: str = "frontier",
+    steps: int = 1,
+    chunks: int = 1,
+) -> dict:
+    """Call the LLM or return a mock response with honest source labeling."""
     if MODEL_PROVIDER == "real":
         try:
             from openai import AsyncOpenAI
@@ -53,28 +72,50 @@ async def call_llm(model: str, prompt: str) -> dict:
                 "model": model,
                 "in_tokens": usage.prompt_tokens,
                 "out_tokens": usage.completion_tokens,
+                "source": "real",
+                "fallback_reason": None,
             }
         except Exception as e:
-            # Fallback to mock if real call fails
-            return _mock_response(model, prompt)
-    return _mock_response(model, prompt)
+            # Honest fallback to mock: label as simulated with fallback_reason
+            return _mock_response(
+                model,
+                prompt,
+                model_tier=model_tier,
+                steps=steps,
+                chunks=chunks,
+                fallback_reason=f"{type(e).__name__}: {e}",
+            )
+    return _mock_response(model, prompt, model_tier=model_tier, steps=steps, chunks=chunks)
 
 
-def _mock_response(model: str, prompt: str) -> dict:
-    """Generate a realistic mock response with token counts."""
-    is_frontier = "4o" in model and "mini" not in model
-    # Simulate realistic token counts
-    in_tokens = random.randint(800, 2000) if is_frontier else random.randint(600, 1200)
-    out_tokens = random.randint(200, 600) if is_frontier else random.randint(100, 300)
+def _mock_response(
+    model: str,
+    prompt: str,
+    model_tier: str = "frontier",
+    steps: int = 1,
+    chunks: int = 1,
+    fallback_reason: str | None = None,
+) -> dict:
+    """Generate a deterministic-linear mock response scaled by steps and chunks."""
+    is_frontier = model_tier == "frontier"
+    in_tokens = (
+        MOCK_BASE_IN_TOKENS
+        + steps * MOCK_TOKENS_PER_STEP
+        + chunks * MOCK_TOKENS_PER_CHUNK
+    )
+    out_base = MOCK_BASE_OUT_TOKENS + steps * MOCK_OUT_TOKENS_PER_STEP
+    out_tokens = int(out_base * MOCK_FRONTIER_OUT_MULTIPLIER) if is_frontier else out_base
     text = (
-        f"[Mock {model}] I'd be happy to help! Here's a thoughtful response "
-        f"to your query about '{prompt[:50]}...'"
+        f"[Mock {model} ({model_tier})] Response for '{prompt[:50]}...' "
+        f"(steps={steps}, chunks={chunks})"
     )
     return {
         "text": text,
         "model": model,
         "in_tokens": in_tokens,
         "out_tokens": out_tokens,
+        "source": "simulated",
+        "fallback_reason": fallback_reason,
     }
 
 # ---------------------------------------------------------------------------
@@ -110,8 +151,8 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="TokenThrottle", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
+    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 
@@ -134,6 +175,7 @@ class ChatResponse(BaseModel):
     max_steps: int
     rag_chunks: int
     source: str
+    fallback_reason: str | None = None
 
 class SimulateRequest(BaseModel):
     requests_count: int = 50
@@ -180,7 +222,13 @@ async def chat(req: ChatRequest):
     full_prompt = f"[Steps: {steps_used}/{max_steps}, Chunks: {chunks_used}/{rag_chunks}] {req.message}"
 
     # 4. Call LLM
-    result = await call_llm(model, full_prompt)
+    result = await call_llm(
+        model,
+        full_prompt,
+        model_tier=model_tier,
+        steps=steps_used,
+        chunks=chunks_used,
+    )
 
     # 5. Compute cost
     cost = compute_cost(model, result["in_tokens"], result["out_tokens"])
@@ -189,7 +237,7 @@ async def chat(req: ChatRequest):
     segment = "free_tier" if req.plan == "free" else "pro_tier"
 
     # 7. Log telemetry
-    record_event({
+    event = {
         "ts": datetime.now(timezone.utc).isoformat(),
         "identity": req.identity,
         "segment": segment,
@@ -200,8 +248,11 @@ async def chat(req: ChatRequest):
         "in_tokens": result["in_tokens"],
         "out_tokens": result["out_tokens"],
         "cost_usd": round(cost, 6),
-        "source": "real" if MODEL_PROVIDER == "real" else "simulated",
-    })
+        "source": result["source"],
+    }
+    if result.get("fallback_reason"):
+        event["fallback_reason"] = result["fallback_reason"]
+    record_event(event)
 
     return ChatResponse(
         reply=result["text"],
@@ -212,7 +263,8 @@ async def chat(req: ChatRequest):
         cost_usd=round(cost, 6),
         max_steps=max_steps,
         rag_chunks=rag_chunks,
-        source="real" if MODEL_PROVIDER == "real" else "simulated",
+        source=result["source"],
+        fallback_reason=result.get("fallback_reason"),
     )
 
 
@@ -272,12 +324,20 @@ async def api_latest_proposal():
 
 @app.post("/api/approve/{proposal_id}/{tier_name}")
 async def api_approve(proposal_id: str, tier_name: str, confirm_env: str | None = None):
-    """Approve a specific tier of a proposal."""
+    """Proxy approval to the isolated executor process."""
+    params = {"confirm_env": confirm_env} if confirm_env else {}
     try:
-        result = await asyncio.to_thread(execute_proposal, proposal_id, tier_name, confirm_env)
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        async with httpx.AsyncClient(timeout=60) as client:
+            resp = await client.post(
+                f"{EXECUTOR_URL}/api/approve/{proposal_id}/{tier_name}",
+                params=params,
+            )
+        return JSONResponse(status_code=resp.status_code, content=resp.json())
+    except httpx.RequestError as e:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Executor service unreachable at {EXECUTOR_URL}: {e}",
+        )
 
 
 @app.get("/api/audit")
@@ -308,12 +368,16 @@ async def api_reject(proposal_id: str):
 
 @app.post("/api/rollback/{proposal_id}")
 async def api_rollback(proposal_id: str):
-    """Rollback an approved proposal."""
+    """Proxy rollback to the isolated executor process."""
     try:
-        result = await asyncio.to_thread(rollback_proposal, proposal_id)
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        async with httpx.AsyncClient(timeout=60) as client:
+            resp = await client.post(f"{EXECUTOR_URL}/api/rollback/{proposal_id}")
+        return JSONResponse(status_code=resp.status_code, content=resp.json())
+    except httpx.RequestError as e:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Executor service unreachable at {EXECUTOR_URL}: {e}",
+        )
 
 
 @app.get("/api/events")
@@ -362,3 +426,8 @@ import pathlib
 _dashboard_dir = pathlib.Path(__file__).resolve().parent.parent / "dashboard" / "dist"
 if _dashboard_dir.exists():
     app.mount("/", StaticFiles(directory=str(_dashboard_dir), html=True), name="dashboard")
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="127.0.0.1", port=PORT)

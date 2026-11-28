@@ -109,12 +109,12 @@ def audit(action: str, details: dict):
     })
 
 
-# Flagsmith settings
+# Flagsmith settings (read-only for app + agent; write key is only in .env.executor)
 FLAGSMITH_SERVER_KEY = os.getenv("FLAGSMITH_SERVER_KEY", "")
-FLAGSMITH_WRITE_API_KEY = os.getenv("FLAGSMITH_WRITE_API_KEY", "")
 FLAGSMITH_API_URL = os.getenv("FLAGSMITH_API_URL", "https://edge.api.flagsmith.com/api/v1/")
 FLAGSMITH_ENV = os.getenv("FLAGSMITH_ENVIRONMENT", "staging")
 FLAGSMITH_SEGMENT_ID = os.getenv("FLAGSMITH_FREE_TIER_SEGMENT_ID", "")
+EXECUTOR_URL = os.getenv("EXECUTOR_URL", "http://127.0.0.1:8001")
 MODEL_PROVIDER = os.getenv("MODEL_PROVIDER", "mock")
 PORT = int(os.getenv("PORT", "8000"))
 DASHBOARD_PORT = int(os.getenv("DASHBOARD_PORT", "3000"))

@@ -16,7 +16,7 @@ production_confirm: true
 # Agent thresholds
 thresholds:
   # $/hr extrapolated spend that triggers the agent
-  spend_usd_per_hr: 20
+  spend_usd_per_hr: 50
   # Minimum fraction of total spend for a segment to be "culprit"
   culprit_share: 0.5
   # Lookback window in seconds
