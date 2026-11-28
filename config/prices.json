@@ -1,0 +1,44 @@
+{
+  "_meta": {
+    "source": "https://openai.com/api/pricing/ (accessed 2024-11-28)",
+    "note": "Prices are per 1M tokens. Update if models or providers change."
+  },
+  "models": {
+    "gpt-4o": {
+      "provider": "openai",
+      "tier": "frontier",
+      "input_per_1m": 2.50,
+      "output_per_1m": 10.00
+    },
+    "gpt-4o-mini": {
+      "provider": "openai",
+      "tier": "mini",
+      "input_per_1m": 0.15,
+      "output_per_1m": 0.60
+    },
+    "gpt-4-turbo": {
+      "provider": "openai",
+      "tier": "frontier",
+      "input_per_1m": 10.00,
+      "output_per_1m": 30.00
+    },
+    "gpt-3.5-turbo": {
+      "provider": "openai",
+      "tier": "mini",
+      "input_per_1m": 0.50,
+      "output_per_1m": 1.50
+    },
+    "claude-3.5-sonnet": {
+      "provider": "anthropic",
+      "tier": "frontier",
+      "input_per_1m": 3.00,
+      "output_per_1m": 15.00
+    },
+    "claude-3-haiku": {
+      "provider": "anthropic",
+      "tier": "mini",
+      "input_per_1m": 0.25,
+      "output_per_1m": 1.25
+    }
+  }
+}

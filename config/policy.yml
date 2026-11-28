@@ -1,0 +1,40 @@
+# TokenThrottle policy — the executor enforces these rules
+
+allowed_environments:
+  - staging
+  - development
+
+# If this list is non-empty, only these flags can be changed
+allowed_flags:
+  - llm_model_tier
+  - max_agent_steps
+  - rag_context_chunks
+
+# Production changes require the user to type the environment name
+production_confirm: true
+
+# Agent thresholds
+thresholds:
+  # $/hr extrapolated spend that triggers the agent
+  spend_usd_per_hr: 20
+  # Minimum fraction of total spend for a segment to be "culprit"
+  culprit_share: 0.5
+  # Lookback window in seconds
+  window_seconds: 60
+
+# Tier definitions (what the agent proposes)
+tiers:
+  tier1:
+    description: "Switch culprit segment to mini model"
+    changes:
+      - flag: llm_model_tier
+        new_value: "mini"
+  tier2:
+    description: "Switch to mini model + reduce steps and chunks"
+    changes:
+      - flag: llm_model_tier
+        new_value: "mini"
+      - flag: max_agent_steps
+        new_value: "3"
+      - flag: rag_context_chunks
+        new_value: "3"
